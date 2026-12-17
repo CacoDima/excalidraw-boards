@@ -7,7 +7,7 @@ export const DRAWING_GUIDE = `# Drawing on Excalidraw boards
 Boards are real Excalidraw drawings saved on the server. Your elements are added to the board the user has (or will have) open in their browser; an open board updates live and pans to what you add.
 
 ## Workflow
-1. \`list_boards\` to see what exists. Board names are paths: "Work/Architecture" is board "Architecture" in folder "Work".
+1. \`list_boards\` to see the projects this account can open. A board is a path inside a project: "Work/Architecture" is board "Architecture" in folder "Work". Pass that project's id (or its name, when only one visible project has it) as \`project\` on every other call.
 2. Adding to an existing board: \`read_board\` first. Place new content beside the existing \`bounds\` (to the right or below), never on top of it.
 3. \`create_board\` (optionally with elements) or \`add_elements\` to draw. Send a whole diagram in one call when you can.
 4. \`update_elements\` to move, restyle or relabel; \`delete_elements\` to remove. Labels and bound arrows follow their shapes.
@@ -73,4 +73,4 @@ Text on white must be dark: never lighter than #757575. Coloured text on a paste
 \`\`\`
 `;
 
-export const INSTRUCTIONS = `Excalidraw boards: hand-drawn diagrams saved as files in folders on the user's own server. Call drawing_guide once before your first drawing. Use list_boards / read_board to see what exists, create_board or add_elements to draw, update_elements and delete_elements to change a board. For AWS or system design diagrams, search_library finds real icons to place. Every result includes the board URL; give it to the user. A board that is open in the browser updates live.`;
+export const INSTRUCTIONS = `Excalidraw boards: hand-drawn diagrams saved as files in folders, inside projects, on the user's own server. You act as the account whose token connected you, and you only see the projects and boards that account can open. Call drawing_guide once before your first drawing. Use list_boards / read_board to see what exists, create_board or add_elements to draw, update_elements and delete_elements to change a board. Pass the project id from list_boards. A viewer can read a board but a save will be refused. For AWS or system design diagrams, search_library finds icons in this account's library to place. Every result includes the board URL; give it to the user. A board that is open in the browser updates live.`;

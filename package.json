@@ -1,6 +1,6 @@
 {
   "name": "excalidraw-boards",
-  "version": "0.1.5",
+  "version": "0.2.0",
   "description": "Self-hosted Excalidraw with boards in folders, saved on your server, and an MCP server so AI agents can draw on them.",
   "license": "MIT",
   "private": true,

@@ -17,11 +17,12 @@ browser ── Vite + React app (src/)
    │        <Excalidraw> from @excalidraw/excalidraw, plus the Boards sidebar
    │        session.ts: autosave, merge, live updates for the open board
    │
-   │  /api/*        board files, tree, moves, trash, library
-   │  /api/events   server-sent events: board changed, tree changed, moved, deleted
-   │  /mcp          MCP tools for agents
+   │  /api/*        accounts, projects, board files, shares, library
+   │  /api/events   server-sent events for boards this account can see
+   │  /mcp          MCP tools for agents, with a bearer token
    ▼
 Node server (server/)
+   directory.ts  accounts, sessions, groups, who can open what
    store.ts      files on disk, one write queue, history, events
    scene.ts      the .excalidraw format and the per-element merge
    edit.ts       what the MCP tools do to a board

@@ -12,10 +12,12 @@ bump. Do not vendor or patch the package.
 - `src/` — the web app (Vite + React). `App.tsx` mounts `<Excalidraw>` once per
   open board (`key={session.key}`), with the Boards sidebar (`BoardsPanel.tsx`).
   `session.ts` is all sync logic for one open board.
-- `server/` — Express. `store.ts` (files, one write queue, events, history), `scene.ts`
+- `server/` — Express. `directory.ts` (accounts, sessions, groups, project access),
+  `store.ts` (files, one write queue, events, history), `scene.ts`
   (file format, merge), `edit.ts` (what MCP tools do to a scene), `library.ts`
   (placing library icons for agents), `mcp.ts` (tool definitions), `guide.ts`
-  (the drawing guide agents read), `index.ts` (routes).
+  (the drawing guide agents read), `index.ts` (routes). `mutate.ts` keeps a move
+  or delete in step with the grants that point at that board.
 - `server/convert-worker.ts` runs Excalidraw's own `convertToExcalidrawElements`
   in a worker thread, with `dom-shim.ts` faking just enough browser. The shim
   must never load in the main thread: Express and the MCP SDK would see a fake
@@ -39,24 +41,30 @@ bump. Do not vendor or patch the package.
   the old editor is still mounted). A closed session never reads its editor,
   saves from it, or reports status.
 - **History**: before overwriting a board the store copies the old file to
-  `$DATA_DIR/history/<board>/<time>.excalidraw`, at most every 10 minutes,
-  newest 50 kept. Restore = copy one back over the board.
+  `$DATA_DIR/projects/<project>/history/<board>/<time>.excalidraw`, at most every
+  10 minutes, newest 50 kept. Restore = copy one back over the board.
 - **z-order is the fractional `index`.** Server-added elements get keys above the
   board's highest (`fractional-indexing`, the same library Excalidraw uses).
 - **Host allowlist** (`ALLOWED_HOSTS` in index.ts): requests whose Host is not
-  localhost, `PUBLIC_URL`'s host or listed in `ALLOWED_HOSTS` get 403. With no
-  login, this is the defence against DNS rebinding; keep it in front of every route.
-- **Events**: `board` (with `by` = tab id or `mcp`, and `focus` ids for agent
-  edits), `tree`, `moved`, `deleted`, over SSE at `/api/events`. A tab ignores
-  its own `board` events.
+  localhost, `PUBLIC_URL`'s host or listed in `ALLOWED_HOSTS` get 403. Keep it in
+  front of every route. It stops DNS rebinding; login does not replace it.
+- **Access is checked on every request** from the account id on the session or
+  MCP token, never from a role cached at sign-in. A board the account cannot
+  open is 404. A visible board a viewer tries to save is 403. Losing access
+  calls `BoardSession.abandon()` so the open editor is not written back.
+- **Events**: `board` (with `projectId`, `by` = tab id or `mcp`, and `focus` ids
+  for agent edits), `tree`, `moved`, `deleted`, and `access`, over SSE at
+  `/api/events`. The fan-out checks the role again before each write. A public
+  link has its own stream for that one board. A tab ignores its own `board` events.
 - Server-side text sizes are estimates (`geometry.ts`), tuned wide. Rendering is
   still correct: Excalidraw positions text from x/y and alignment.
 - **Library icons for agents**: `{ "type": "library", "name": "AWS: Lambda" }` in
-  add_elements copies the item from the user's library (`library.excalidrawlib`)
-  with fresh ids into one group; the largest shape takes the agent's id and
-  `customData.libraryMain`, every part gets `customData.library`. Move, relabel
-  and delete act on the whole icon; read_board shows it as one entry. Items of
-  packs without per-item names are named from their own text.
+  add_elements copies the item from that account's library
+  (`libraries/<accountId>.excalidrawlib`) with fresh ids into one group; the
+  largest shape takes the agent's id and `customData.libraryMain`, every part
+  gets `customData.library`. Move, relabel and delete act on the whole icon;
+  read_board shows it as one entry. Items of packs without per-item names are
+  named from their own text. The copy on the board does not share the library.
 
 ## Checks
 

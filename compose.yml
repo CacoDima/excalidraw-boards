@@ -6,7 +6,7 @@ services:
     container_name: excalidraw-boards
     restart: unless-stopped
     ports:
-      # localhost only: there is no login. To reach it from other machines, see docs/self-hosting.md.
+      # localhost only. Accounts are required, and signup is open to anyone who can reach the port. See docs/self-hosting.md.
       - "127.0.0.1:3779:3779"
     environment:
       # Used for board links in MCP results; set it to the URL you open the app at.

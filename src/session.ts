@@ -98,7 +98,10 @@ let nextKey = 1;
 
 export class BoardSession {
   /** Changes when the board is renamed or moved; `key` does not. */
+  projectId: string;
   id: string;
+  /** Viewers never write. Set for the life of this session; a role change mounts a new one. */
+  readonly readOnly: boolean;
   readonly key = nextKey++;
   status: SaveStatus = "saved";
   error = "";
@@ -118,8 +121,16 @@ export class BoardSession {
   private closed = false;
   private onStatus: (status: SaveStatus) => void;
 
-  constructor(id: string, loaded: { etag: string; scene: StoredScene }, onStatus: (status: SaveStatus) => void) {
+  constructor(
+    projectId: string,
+    id: string,
+    loaded: { etag: string; scene: StoredScene },
+    onStatus: (status: SaveStatus) => void,
+    readOnly = false,
+  ) {
+    this.projectId = projectId;
     this.id = id;
+    this.readOnly = readOnly;
     this.etag = loaded.etag;
     this.loaded = loaded.scene;
     this.savedFiles = new Set(Object.keys(loaded.scene.files ?? {}));
@@ -155,7 +166,7 @@ export class BoardSession {
 
   /** Call on every Excalidraw onChange (it fires on pointer moves too, so this only arms a timer). */
   changed() {
-    if (this.closed) return;
+    if (this.closed || this.readOnly) return;
     const now = Date.now();
     if (this.timer === undefined) this.firstChangeAt = now;
     clearTimeout(this.timer);
@@ -210,7 +221,7 @@ export class BoardSession {
   private async send(snap: Snapshot) {
     this.setStatus("saving");
     try {
-      const res = await api.save(this.id, {
+      const res = await api.save(this.projectId, this.id, {
         elements: snap.elements,
         appState: snap.appState,
         files: Object.fromEntries(snap.files.map((f) => [f.id, f])),
@@ -268,7 +279,7 @@ export class BoardSession {
     this.enqueue(async () => {
       if (etag === this.etag || this.status === "gone" || !this.excalidraw || this.closed) return;
       try {
-        const fresh = await api.board(this.id);
+        const fresh = await api.board(this.projectId, this.id);
         this.apply(fresh.scene, focus);
         this.etag = fresh.etag;
         if (this.isDirty()) this.changed();
@@ -279,7 +290,12 @@ export class BoardSession {
     });
   }
 
-  /** The board was renamed or moved on the server. */
+  /** The board was renamed or moved on the server. `projectId` changes when it moves to another project. */
+  rehome(projectId: string, id: string) {
+    this.projectId = projectId;
+    this.rename(id);
+  }
+
   rename(id: string) {
     this.id = id;
     if (this.status === "gone") {
@@ -288,8 +304,9 @@ export class BoardSession {
     }
   }
 
-  /** Save anything pending now, and wait for it. */
+  /** Save anything pending now, and wait for it. A view-only session has nothing to send. */
   flush(): Promise<void> {
+    if (this.readOnly) return Promise.resolve();
     if (this.timer !== undefined) {
       clearTimeout(this.timer);
       this.timer = undefined;
@@ -303,6 +320,11 @@ export class BoardSession {
    * are read now and saved in the background, and the editor is never read again.
    */
   close(): Promise<void> {
+    if (this.readOnly) {
+      this.closed = true;
+      this.excalidraw = null;
+      return Promise.resolve();
+    }
     if (this.timer !== undefined) {
       clearTimeout(this.timer);
       this.timer = undefined;
@@ -312,5 +334,18 @@ export class BoardSession {
     this.excalidraw = null;
     if (last) this.enqueue(() => this.send(last));
     return this.queue;
+  }
+
+  /**
+   * Drop the board without saving. Used when this account just lost access:
+   * the editor must not write the scene it still has on screen.
+   */
+  abandon() {
+    if (this.timer !== undefined) {
+      clearTimeout(this.timer);
+      this.timer = undefined;
+    }
+    this.closed = true;
+    this.excalidraw = null;
   }
 }

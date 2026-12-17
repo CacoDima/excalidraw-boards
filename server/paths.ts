@@ -36,3 +36,13 @@ export function cleanFolder(input: unknown): string {
 export const parentOf = (id: string) => (id.includes("/") ? id.slice(0, id.lastIndexOf("/")) : "");
 export const nameOf = (id: string) => id.slice(id.lastIndexOf("/") + 1);
 export const joinId = (folder: string, name: string) => (folder ? `${folder}/${name}` : name);
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Project and account ids are uuids, so they can be path segments without further cleaning. */
+export const isUuid = (value: string) => UUID.test(value);
+
+export function assertUuid(input: unknown, what = "id"): string {
+  if (typeof input !== "string" || !isUuid(input)) throw new HttpError(400, `${what} is not valid`);
+  return input;
+}

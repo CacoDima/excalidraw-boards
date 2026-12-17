@@ -27,23 +27,34 @@ user owns the data directory.
 
 ## Security
 
-**There is no authentication.** Whoever reaches the port can read, change and
-delete every board, and so can any MCP client pointed at it. That is fine on
-`localhost` or a private network, and only there. Do one of these:
+Sign-in is required for the app, the API, live updates and MCP. The first
+account is the server owner. An account sees its own projects and what was
+shared with it. A view link opens one board and nothing else, with no account.
+
+Signup stays open: anyone who can reach the port can create an account. They
+cannot see your boards unless you share them, but they do get an account of
+their own. That is fine on `localhost` or a private network. On any other
+network, do one of these:
 
 - Keep it on localhost. The Compose file publishes the port on `127.0.0.1` only;
   change it to `"3779:3779"` only on a network you trust.
 - Put it on a private network such as [Tailscale](https://tailscale.com) or
   WireGuard, and do not expose it to the internet.
-- If it must be public, put it behind a proxy that authenticates (for example
-  oauth2-proxy, Authelia, Cloudflare Access) and note that MCP clients then need
-  to pass that authentication too.
+- If it must be public, putting a second gate in front (oauth2-proxy, Authelia,
+  Cloudflare Access) still works. MCP clients then need to pass that gate as
+  well as the account token.
 
 The server only answers requests addressed to `localhost`, the host of
 `PUBLIC_URL`, or a name in `ALLOWED_HOSTS`, and refuses others with 403. That
-stops DNS rebinding, where a web page points its own domain at your machine to
-reach a server that has no login. If you open the app by another name or IP (a LAN
+stops DNS rebinding, where a web page points its own domain at your machine.
+Login does not replace it. If you open the app by another name or IP (a LAN
 address, a second domain), set `PUBLIC_URL` or add it to `ALLOWED_HOSTS`.
+
+A forgotten password is reset from the shell, with the server stopped:
+
+```sh
+DATA_DIR=./data node scripts/reset-password.mjs ada@example.com 'a new password'
+```
 
 ## Behind a reverse proxy
 
@@ -83,7 +94,7 @@ Caddy passes the original `Host` header, so that name must be the host of
 | Variable | Default | |
 |---|---|---|
 | `PORT` | `3779` | Port the server listens on |
-| `DATA_DIR` | `./data` (`/data` in the image) | Boards, trash, history and the library |
+| `DATA_DIR` | `./data` (`/data` in the image) | Accounts, projects, boards, trash, history and libraries |
 | `PUBLIC_URL` | `http://localhost:$PORT` | The URL you open the app at. Used for board links in MCP results, and its host name is allowed (below) |
 | `ALLOWED_HOSTS` | none | More host names the server answers to, comma-separated (`board.lan,192.168.1.5`); `*` turns the check off |
 

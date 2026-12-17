@@ -26,8 +26,8 @@ docker compose up -d
 
 The first start builds the image, which takes a minute or two. Then open **http://localhost:3779** and start drawing. Boards are saved in `./data/boards`.
 
-> [!WARNING]
-> There is no login. Anyone who can reach the port can read and edit every board. Keep it on your machine or a private network (Tailscale, WireGuard, a VPN). See [self-hosting](docs/self-hosting.md).
+> [!NOTE]
+> Sign-in is required. The first account is the server owner. You see your own projects and anything shared with you; a view link opens one board with no account. Anyone who can reach the port can create an account, so keep it on your machine or a private network unless that is what you want. See [self-hosting](docs/self-hosting.md).
 
 <details>
 <summary>Without Docker</summary>
@@ -48,7 +48,7 @@ npm start            # http://localhost:3779, boards in ./data
 - **Autosave** half a second after you stop drawing. Every board has its own URL, like `/b/Work/Architecture`.
 - **Plain files.** `data/boards/Work/Architecture.excalidraw` is exactly what Excalidraw's "Save to disk" writes: open it on excalidraw.com, keep it in git, back it up with `rsync`.
 - **Safe to share.** Two tabs, or you and an agent, can edit the same board: changes merge per element. A save can never drop elements, and earlier versions are kept in `data/history/`.
-- **Your shape library** is stored on the server too, so it follows you to every device.
+- **Your shape library** is stored on the server for your account, so it follows you to every device. Placing an icon copies it onto the board.
 
 More in [docs/boards.md](docs/boards.md).
 
@@ -61,6 +61,8 @@ Add the MCP server to your client. For Claude Code:
 ```sh
 claude mcp add --transport http excalidraw http://localhost:3779/mcp
 ```
+
+Create a token from **Account → Agent token** and send it as `Authorization: Bearer <token>`. The client config is in [docs/mcp.md](docs/mcp.md#connect-a-client). The token acts as you.
 
 For Cursor, VS Code and others, see [docs/mcp.md](docs/mcp.md#connect-a-client). Then ask:
 
