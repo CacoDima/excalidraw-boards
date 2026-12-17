@@ -1,19 +1,22 @@
 // The MCP server: tools that let an agent list, read and draw on boards.
 // Served statelessly at POST /mcp (Streamable HTTP); one McpServer per request.
+// The bearer token is one account. Every tool sees only what that account can open.
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import type { Convert } from "./convert.ts";
+import type { Account, Directory } from "./directory.ts";
 import { ELEMENT_TYPES, ToolError, UPDATE_KEYS, addElements, deleteElements, describe, updateElements } from "./edit.ts";
 import { HttpError } from "./errors.ts";
-import { normalizeItems, searchLibrary } from "./library.ts";
 import { DRAWING_GUIDE, INSTRUCTIONS } from "./guide.ts";
-import { cleanId, nameOf } from "./paths.ts";
+import { normalizeItems, searchLibrary } from "./library.ts";
+import { cleanId, nameOf, parentOf } from "./paths.ts";
 import type { Element } from "./scene.ts";
-import type { Store, Tree } from "./store.ts";
+import type { Kind, Store, Tree } from "./store.ts";
 
 const BY = "mcp";
 
+const projectField = z.string().describe("Project id, or its name when you can see only one project with that name");
 const board = z.string().describe('Board name as a path, e.g. "Work/Architecture" (board "Architecture" in folder "Work")');
 const elements = z
   .array(z.looseObject({ type: z.enum(ELEMENT_TYPES), id: z.string().optional() }))
@@ -33,29 +36,72 @@ async function run(fn: () => Promise<CallToolResult>): Promise<CallToolResult> {
   }
 }
 
-function treeText(tree: Tree): string {
-  if (tree.boards.length === 0 && tree.folders.length === 0) return "No boards yet. Use create_board.";
-  const lines: string[] = [`${tree.boards.length} boards, ${tree.folders.length} folders:`];
+function treeText(tree: Tree, indent = ""): string {
+  if (tree.boards.length === 0 && tree.folders.length === 0) return `${indent}(empty)`;
+  const lines: string[] = [];
   const ids = [...tree.folders.map((f) => ({ id: f, folder: true })), ...tree.boards.map((b) => ({ id: b.id, folder: false }))];
   ids.sort((a, b) => a.id.localeCompare(b.id, undefined, { numeric: true }) || Number(b.folder) - Number(a.folder));
   const updated = new Map(tree.boards.map((b) => [b.id, new Date(b.updated).toISOString().slice(0, 16).replace("T", " ")]));
   for (const { id, folder } of ids) {
     const depth = id.split("/").length - 1;
-    lines.push(`${"  ".repeat(depth)}${nameOf(id)}${folder ? "/" : `   (${id}, updated ${updated.get(id)} UTC)`}`);
+    lines.push(`${indent}${"  ".repeat(depth)}${nameOf(id)}${folder ? "/" : `   (${id}, updated ${updated.get(id)} UTC)`}`);
   }
   return lines.join("\n");
+}
+
+function ancestorFolders(id: string): string[] {
+  const out: string[] = [];
+  let folder = parentOf(id);
+  while (folder) {
+    out.push(folder);
+    folder = parentOf(folder);
+  }
+  return out;
 }
 
 /** The ids an agent gave: not label texts, and only the main element of a library icon. */
 const named = (els: Element[], ids: string[]) => {
   const set = new Set(ids);
-  const part = (e: Element) => (e.customData as { library?: string; libraryMain?: boolean } | undefined)?.library && !(e.customData as { libraryMain?: boolean }).libraryMain;
+  const part = (e: Element) =>
+    (e.customData as { library?: string; libraryMain?: boolean } | undefined)?.library &&
+    !(e.customData as { libraryMain?: boolean }).libraryMain;
   return els.filter((e) => set.has(e.id) && !(e.type === "text" && e.containerId) && !part(e)).map((e) => e.id);
 };
 
-export function createMcpServer(store: Store, convert: Convert, boardUrl: (id: string) => string): McpServer {
-  const server = new McpServer({ name: "excalidraw-boards", version: "0.1.0" }, { instructions: INSTRUCTIONS });
-  const library = async () => normalizeItems(await store.readLibrary());
+export type MoveEntry = (projectId: string, kind: Kind, from: string, to: string, toProject: string) => Promise<void>;
+
+export function createMcpServer(
+  store: Store,
+  directory: Directory,
+  account: Account,
+  convert: Convert,
+  boardUrl: (projectId: string, id: string) => string,
+  moveEntry: MoveEntry,
+): McpServer {
+  const server = new McpServer({ name: "excalidraw-boards", version: "0.2.0" }, { instructions: INSTRUCTIONS });
+  const library = async () => normalizeItems(await store.readLibrary(account.id));
+
+  const viewed = (projectName: string, boardName: string) => {
+    const projectId = directory.resolveProject(account.id, projectName);
+    const id = cleanId(boardName, "board");
+    const role = directory.boardRole(account.id, projectId, id);
+    if (!role) throw new HttpError(404, `no board "${id}"`);
+    return { projectId, id, role };
+  };
+  const editable = (projectName: string, boardName: string) => {
+    const opened = viewed(projectName, boardName);
+    if (opened.role === "viewer") throw new HttpError(403, "you can view this board, not change it");
+    return opened;
+  };
+  const structure = (projectName: string) => {
+    const projectId = directory.resolveProject(account.id, projectName);
+    const role = directory.projectRole(account.id, projectId);
+    if (role === "owner" || role === "editor") return projectId;
+    if (role === "viewer" || directory.boardGrantIds(account.id, projectId).length) {
+      throw new HttpError(403, "only a project editor can change the boards list");
+    }
+    throw new HttpError(404, "no such project");
+  };
 
   server.registerTool(
     "drawing_guide",
@@ -71,10 +117,27 @@ export function createMcpServer(store: Store, convert: Convert, boardUrl: (id: s
     "list_boards",
     {
       title: "List boards",
-      description: "All boards and folders, as a tree.",
+      description: "Projects, folders and boards this account can open. A viewer can read but not change a board.",
       annotations: { readOnlyHint: true },
     },
-    () => run(async () => text(treeText(await store.tree()))),
+    () =>
+      run(async () => {
+        const visible = directory.visibleProjects(account.id);
+        if (visible.length === 0) return text("No projects yet.");
+        const blocks: string[] = [];
+        for (const project of visible) {
+          const tree = await store.tree(project.id);
+          let shown = tree;
+          if (!project.role) {
+            const allowed = new Set(directory.boardGrantIds(account.id, project.id));
+            const boards = tree.boards.filter((b) => allowed.has(b.id));
+            const folderSet = new Set(boards.flatMap((b) => ancestorFolders(b.id)));
+            shown = { folders: tree.folders.filter((f) => folderSet.has(f)), boards };
+          }
+          blocks.push(`${project.name} (${project.role ?? "board"}, id ${project.id})\n${treeText(shown, "  ")}`);
+        }
+        return text(blocks.join("\n\n"));
+      }),
   );
 
   server.registerTool(
@@ -82,7 +145,7 @@ export function createMcpServer(store: Store, convert: Convert, boardUrl: (id: s
     {
       title: "Search the icon library",
       description:
-        'Find icons in the user\'s Excalidraw library, to place with { "type": "library", "name": ... } in add_elements. Pass every icon you need at once, e.g. queries: ["cloudfront", "api gateway", "lambda", "s3", "queue", "users"]. Common words work ("queue" finds SQS, "bucket" S3, "users" a client computer). Returns exact names and sizes. An empty query lists every name. What is there depends on the packs the user added (for example AWS architecture icons or system design components).',
+        'Find icons in this account\'s Excalidraw library, to place with { "type": "library", "name": ... } in add_elements. Pass every icon you need at once, e.g. queries: ["cloudfront", "api gateway", "lambda", "s3", "queue", "users"]. Common words work ("queue" finds SQS, "bucket" S3, "users" a client computer). Returns exact names and sizes. An empty query lists every name. What is there depends on the packs this account added.',
       inputSchema: {
         queries: z.array(z.string()).optional().describe("Several searches in one call; each is words that must all appear in the name"),
         query: z.string().optional().describe("One search; empty lists every name"),
@@ -111,15 +174,15 @@ export function createMcpServer(store: Store, convert: Convert, boardUrl: (id: s
       title: "Read a board",
       description:
         "What is on a board: each element's id, type, position, size, text/label, arrow ends and any non-default style, plus the bounds of everything. Labels are shown on their shape, not as separate text elements.",
-      inputSchema: { board },
+      inputSchema: { project: projectField, board },
       annotations: { readOnlyHint: true },
     },
-    ({ board }) =>
+    ({ project, board }) =>
       run(async () => {
-        const id = cleanId(board, "board");
-        const { scene } = await store.read(id);
+        const { projectId, id } = viewed(project, board);
+        const { scene } = await store.read(projectId, id);
         const { count, bounds, elements } = describe(scene);
-        const head = JSON.stringify({ board: id, url: boardUrl(id), count, bounds });
+        const head = JSON.stringify({ project: projectId, board: id, url: boardUrl(projectId, id), count, bounds });
         return text(`${head.slice(0, -1)},"elements":[\n${elements.map((e) => JSON.stringify(e)).join(",\n")}\n]}`);
       }),
   );
@@ -128,22 +191,23 @@ export function createMcpServer(store: Store, convert: Convert, boardUrl: (id: s
     "create_board",
     {
       title: "Create a board",
-      description: "Create a new board (folders in the name are created as needed), optionally with elements to draw on it.",
-      inputSchema: { board, elements: elements.optional() },
+      description: "Create a new board in a project you can edit (folders in the name are created as needed), optionally with elements to draw on it.",
+      inputSchema: { project: projectField, board, elements: elements.optional() },
     },
-    ({ board, elements }) =>
+    ({ project, board, elements }) =>
       run(async () => {
+        const projectId = structure(project);
         const id = cleanId(board, "board");
-        await store.create(id, BY);
+        await store.create(projectId, id, BY);
         let summary = "empty";
         if (elements?.length) {
-          const { result } = await store.update(id, BY, async (scene) => {
+          const { result } = await store.update(projectId, id, BY, async (scene) => {
             const r = await addElements(scene, elements, convert, library);
             return { scene: r.scene, result: named(r.scene.elements, r.ids), focus: r.ids };
           });
           summary = `${result.length} elements: ${result.join(", ")}`;
         }
-        return text(`Created board "${id}" (${summary}).\nURL: ${boardUrl(id)}`);
+        return text(`Created board "${id}" (${summary}).\nURL: ${boardUrl(projectId, id)}`);
       }),
   );
 
@@ -153,16 +217,16 @@ export function createMcpServer(store: Store, convert: Convert, boardUrl: (id: s
       title: "Draw on a board",
       description:
         'Add elements to an existing board, on top of what is there. Shapes take a "label"; arrows take "start"/"end" ({ "id": ... }) and are routed and bound for you. { "type": "library", "name": "Lambda", "id": "fn", "x": 0, "y": 0 } places a library icon (find names with search_library); arrows can bind to it by id. Ids must be new on the board. See drawing_guide.',
-      inputSchema: { board, elements },
+      inputSchema: { project: projectField, board, elements },
     },
-    ({ board, elements }) =>
+    ({ project, board, elements }) =>
       run(async () => {
-        const id = cleanId(board, "board");
-        const { result } = await store.update(id, BY, async (scene) => {
+        const { projectId, id } = editable(project, board);
+        const { result } = await store.update(projectId, id, BY, async (scene) => {
           const r = await addElements(scene, elements, convert, library);
           return { scene: r.scene, result: named(r.scene.elements, r.ids), focus: r.ids };
         });
-        return text(`Added ${result.length} elements to "${id}": ${result.join(", ")}.\nURL: ${boardUrl(id)}`);
+        return text(`Added ${result.length} elements to "${id}": ${result.join(", ")}.\nURL: ${boardUrl(projectId, id)}`);
       }),
   );
 
@@ -173,19 +237,20 @@ export function createMcpServer(store: Store, convert: Convert, boardUrl: (id: s
       description:
         'Change existing elements by id. Each update is { "id", ...fields } with fields from: x, y, dx, dy (move by), width, height, text (text elements), label (shape or arrow text; "" removes it), fontSize, textAlign, points, strokeColor, backgroundColor, fillStyle, strokeWidth, strokeStyle, roughness, opacity, roundness, angle, link, locked, startArrowhead, endArrowhead. Labels and bound arrows follow moved shapes.',
       inputSchema: {
+        project: projectField,
         board,
         updates: z.array(z.looseObject({ id: z.string() })).describe(`Updates; allowed fields: ${UPDATE_KEYS.join(", ")}`),
       },
     },
-    ({ board, updates }) =>
+    ({ project, board, updates }) =>
       run(async () => {
-        const id = cleanId(board, "board");
-        const { result } = await store.update(id, BY, async (scene) => {
+        const { projectId, id } = editable(project, board);
+        const { result } = await store.update(projectId, id, BY, async (scene) => {
           const r = updateElements(scene, updates);
           return { scene: r.scene, result: r, focus: r.ids };
         });
         const warn = result.warnings.length ? `\nWarnings: ${result.warnings.join("; ")}` : "";
-        return text(`Updated ${result.ids.length} elements on "${id}".${warn}\nURL: ${boardUrl(id)}`);
+        return text(`Updated ${result.ids.length} elements on "${id}".${warn}\nURL: ${boardUrl(projectId, id)}`);
       }),
   );
 
@@ -194,17 +259,17 @@ export function createMcpServer(store: Store, convert: Convert, boardUrl: (id: s
     {
       title: "Delete elements",
       description: "Delete elements by id. Their labels go with them; arrows bound to a deleted shape stay but are unbound.",
-      inputSchema: { board, ids: z.array(z.string()).describe("Element ids") },
+      inputSchema: { project: projectField, board, ids: z.array(z.string()).describe("Element ids") },
       annotations: { destructiveHint: true },
     },
-    ({ board, ids }) =>
+    ({ project, board, ids }) =>
       run(async () => {
-        const id = cleanId(board, "board");
-        const { result } = await store.update(id, BY, async (scene) => {
+        const { projectId, id } = editable(project, board);
+        const { result } = await store.update(projectId, id, BY, async (scene) => {
           const r = deleteElements(scene, ids);
           return { scene: r.scene, result: r.ids };
         });
-        return text(`Deleted ${result.length} elements (labels included) from "${id}".\nURL: ${boardUrl(id)}`);
+        return text(`Deleted ${result.length} elements (labels included) from "${id}".\nURL: ${boardUrl(projectId, id)}`);
       }),
   );
 
@@ -212,17 +277,35 @@ export function createMcpServer(store: Store, convert: Convert, boardUrl: (id: s
     "move_board",
     {
       title: "Rename or move a board",
-      description: 'Rename a board or move it to another folder, e.g. from "Untitled" to "Work/Architecture".',
-      inputSchema: { from: board, to: board },
+      description:
+        'Rename a board or move it to another folder in a project you can edit, e.g. from "Untitled" to "Work/Architecture". Moving it to another project needs toProject, and only the owner of the source project can do that.',
+      inputSchema: { project: projectField, from: board, to: board, toProject: projectField.optional() },
     },
-    ({ from, to }) =>
+    ({ project, from, to, toProject }) =>
       run(async () => {
-        const src = cleanId(from, "from");
-        const dst = cleanId(to, "to");
-        await store.move("board", src, dst);
-        return text(`Moved "${src}" to "${dst}".\nURL: ${boardUrl(dst)}`);
+        const src = structureOrOwner(project, toProject);
+        const fromId = cleanId(from, "from");
+        const toId = cleanId(to, "to");
+        await moveEntry(src.projectId, "board", fromId, toId, src.toProject);
+        return text(`Moved "${fromId}" to "${toId}".\nURL: ${boardUrl(src.toProject, toId)}`);
       }),
   );
+
+  /** In-project moves need a project editor. A different project needs the source owner and edit rights there. */
+  function structureOrOwner(projectName: string, toProjectName: string | undefined) {
+    const projectId = directory.resolveProject(account.id, projectName);
+    const toProject = toProjectName ? directory.resolveProject(account.id, toProjectName) : projectId;
+    if (toProject === projectId) {
+      structure(projectName);
+      return { projectId, toProject };
+    }
+    if (directory.projectRole(account.id, projectId) !== "owner") {
+      throw new HttpError(403, "only the project owner can move a board to another project");
+    }
+    const dest = directory.projectRole(account.id, toProject);
+    if (dest !== "owner" && dest !== "editor") throw new HttpError(403, "you cannot add boards to that project");
+    return { projectId, toProject };
+  }
 
   return server;
 }

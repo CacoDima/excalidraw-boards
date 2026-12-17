@@ -22,7 +22,10 @@ claude mcp add --transport http excalidraw http://localhost:3779/mcp
 ```json
 {
   "mcpServers": {
-    "excalidraw": { "url": "http://localhost:3779/mcp" }
+    "excalidraw": {
+      "url": "http://localhost:3779/mcp",
+      "headers": { "Authorization": "Bearer YOUR_TOKEN" }
+    }
   }
 }
 ```
@@ -32,9 +35,23 @@ claude mcp add --transport http excalidraw http://localhost:3779/mcp
 ```json
 {
   "servers": {
-    "excalidraw": { "type": "http", "url": "http://localhost:3779/mcp" }
+    "excalidraw": {
+      "type": "http",
+      "url": "http://localhost:3779/mcp",
+      "headers": { "Authorization": "Bearer YOUR_TOKEN" }
+    }
   }
 }
+```
+
+Create the token in the app under **Account → Agent token**. It is shown once
+and can be revoked. The token is tied to that account: every tool lists, reads
+and edits only what that account can open. A public view link is not a token.
+
+Claude Code can take the header when you add the server:
+
+```sh
+claude mcp add --transport http excalidraw http://localhost:3779/mcp --header "Authorization: Bearer YOUR_TOKEN"
 ```
 
 The client must be able to reach the server. Desktop and CLI clients on the same
@@ -51,17 +68,19 @@ results work and that host name is accepted (see
 | Tool | Input | What it does |
 |---|---|---|
 | `drawing_guide` | none | The element format, colour palette, sizing rules and an example. Agents read it once before drawing |
-| `list_boards` | none | Every folder and board, as a tree |
-| `read_board` | `board` | Each element's id, type, position, size, label, arrow ends and non-default style, plus the bounds of everything |
-| `create_board` | `board`, `elements?` | A new board (folders are created as needed), optionally drawn on at once |
-| `add_elements` | `board`, `elements` | Draw on an existing board, on top of what is there |
-| `update_elements` | `board`, `updates` | Change elements by id: move (`x`, `y`, `dx`, `dy`), resize, `label`, `text`, colours and style. Labels and attached arrows follow |
-| `delete_elements` | `board`, `ids` | Remove elements; their labels go with them, attached arrows stay but come loose |
-| `search_library` | `queries` | Find library items by name to place as icons |
-| `move_board` | `from`, `to` | Rename a board or move it to another folder |
+| `list_boards` | none | The projects, folders and boards this account can open |
+| `read_board` | `project`, `board` | Each element's id, type, position, size, label, arrow ends and non-default style, plus the bounds of everything |
+| `create_board` | `project`, `board`, `elements?` | A new board in a project this account can edit (folders are created as needed), optionally drawn on at once |
+| `add_elements` | `project`, `board`, `elements` | Draw on an existing board, on top of what is there. A viewer is refused |
+| `update_elements` | `project`, `board`, `updates` | Change elements by id: move (`x`, `y`, `dx`, `dy`), resize, `label`, `text`, colours and style. Labels and attached arrows follow |
+| `delete_elements` | `project`, `board`, `ids` | Remove elements; their labels go with them, attached arrows stay but come loose |
+| `search_library` | `queries` | Find icons in this account's library to place |
+| `move_board` | `project`, `from`, `to`, `toProject?` | Rename a board or move it. Another project needs `toProject` and the source project's owner |
 
-A board is named by its path: `"Work/Architecture"` is the board *Architecture*
-in the folder *Work*. Every result includes the board's URL.
+A board is named by its path inside a project: `"Work/Architecture"` is the board
+*Architecture* in the folder *Work*. `project` is the project id from
+`list_boards`, or the project name when this account can see only one project
+with that name. Every result includes the board's URL.
 
 ## The element format
 

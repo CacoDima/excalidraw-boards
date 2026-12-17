@@ -386,3 +386,200 @@ body {
   max-height: 50vh;
   overflow: auto;
 }
+
+.bp-project-row .bp-name {
+  font-weight: 600;
+}
+
+/* ---------- account button, sign-in, dialogs ---------- */
+
+.gate {
+  display: grid;
+  place-items: center;
+  min-height: 100dvh;
+  padding: 1.5rem;
+  background: #f8f9fa;
+  color: #1e1e1e;
+  font: 15px system-ui, sans-serif;
+}
+
+html[data-theme="dark"] .gate {
+  background: #121212;
+  color: #f8f9fa;
+}
+
+.gate-card,
+.modal {
+  width: min(28rem, 100%);
+  padding: 1.5rem;
+  border-radius: 0.75rem;
+  background: #fff;
+  color: #1e1e1e;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.16);
+}
+
+html[data-theme="dark"] .gate-card,
+html[data-theme="dark"] .modal {
+  background: #232329;
+  color: #f8f9fa;
+}
+
+.gate h1,
+.modal h2 {
+  margin: 0 0 0.5rem;
+  font-size: 1.25rem;
+}
+
+.gate p,
+.modal-note,
+.modal-lead {
+  margin: 0 0 1rem;
+  line-height: 1.45;
+}
+
+.gate label,
+.modal label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  margin-bottom: 0.75rem;
+  font-size: 0.85rem;
+}
+
+.gate input,
+.modal input,
+.modal select,
+.modal textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 0.5rem 0.6rem;
+  border: 1px solid #ced4da;
+  border-radius: 0.4rem;
+  background: #fff;
+  color: inherit;
+  font: inherit;
+}
+
+html[data-theme="dark"] .gate input,
+html[data-theme="dark"] .modal input,
+html[data-theme="dark"] .modal select,
+html[data-theme="dark"] .modal textarea {
+  background: #1b1b1f;
+  border-color: #3b3b44;
+}
+
+.gate button,
+.modal button {
+  padding: 0.45rem 0.8rem;
+  border: 0;
+  border-radius: 0.4rem;
+  background: #7048e8;
+  color: #fff;
+  font: inherit;
+  cursor: pointer;
+}
+
+.gate button.gate-switch,
+.modal button.modal-back-btn {
+  display: block;
+  margin-top: 0.75rem;
+  padding: 0;
+  background: none;
+  color: #7048e8;
+}
+
+.gate-error {
+  color: #e03131;
+}
+
+.top-right .account-btn {
+  height: var(--lg-button-size, 2.25rem);
+  max-width: 12rem;
+  padding: 0 0.75rem;
+  border: 0;
+  border-radius: var(--border-radius-lg, 0.5rem);
+  background: var(--color-surface-low);
+  box-shadow: 0 0 0 1px var(--color-surface-lowest);
+  color: var(--color-on-surface);
+  font: 600 0.75rem var(--ui-font, system-ui, sans-serif);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.modal-back {
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  display: grid;
+  place-items: center;
+  padding: 1.5rem;
+  background: rgba(0, 0, 0, 0.45);
+}
+
+.modal {
+  max-height: min(36rem, 100%);
+  overflow: auto;
+}
+
+.modal-row,
+.modal-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-bottom: 0.75rem;
+}
+
+.modal-row input,
+.modal-row select {
+  flex: 1;
+  min-width: 8rem;
+  width: auto;
+}
+
+.modal button.danger,
+.modal-list button {
+  background: transparent;
+  color: #e03131;
+}
+
+.modal-list {
+  list-style: none;
+  margin: 0 0 0.75rem;
+  padding: 0;
+}
+
+.modal-list > li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.5rem;
+  align-items: center;
+  padding: 0.5rem 0;
+  border-top: 1px solid #e9ecef;
+}
+
+html[data-theme="dark"] .modal-list li {
+  border-top-color: #3b3b44;
+}
+
+.modal-list ul {
+  list-style: none;
+  width: 100%;
+  margin: 0.25rem 0;
+  padding: 0 0 0 0.75rem;
+}
+
+.modal-list-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.5rem;
+  width: 100%;
+}
+
+.modal-secret textarea,
+.modal textarea {
+  font-family: ui-monospace, monospace;
+  font-size: 0.8rem;
+}

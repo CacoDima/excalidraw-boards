@@ -13,7 +13,7 @@ it can stay docked (the pin icon).
 | To | Do |
 |---|---|
 | Create a board or folder | `+` (board) or the folder icon at the top; inside a folder, its `⋯` menu |
-| Open a board | Click it. Its URL is `/b/<folder>/<board>`, so you can bookmark it |
+| Open a board | Click it. Its URL is `/b/<project id>/<folder>/<board>`, so you can bookmark it |
 | Rename | Double-click, or `⋯` → Rename |
 | Move | Drag onto a folder (or onto empty space for the top level), or `⋯` → Move to… |
 | Delete | `⋯` → Move to trash |
@@ -29,19 +29,24 @@ the container):
 
 ```
 data/
-├── boards/                       one .excalidraw file per board
-│   ├── Scratch.excalidraw
-│   └── Work/
-│       └── Architecture.excalidraw
-├── trash/                        deleted boards and folders, named by when
-├── history/                      earlier versions of each board
-└── library.excalidrawlib         your shape library
+├── directory.json                accounts, sessions, groups, project access
+├── projects/<id>/
+│   ├── boards/                   one .excalidraw file per board
+│   │   ├── Scratch.excalidraw
+│   │   └── Work/
+│   │       └── Architecture.excalidraw
+│   ├── trash/                    deleted boards and folders, named by when
+│   └── history/                  earlier versions of each board
+└── libraries/<account>.excalidrawlib
 ```
 
 A board file is the same JSON as Excalidraw's own "Save to disk", so it opens on
-excalidraw.com or anywhere else that reads `.excalidraw`. You can also copy
-`.excalidraw` files into `data/boards/` by hand; they show up in the sidebar after
-a reload.
+excalidraw.com or anywhere else that reads `.excalidraw`. Copying a file into a
+project's `boards/` directory by hand shows it in the sidebar after a reload.
+
+The first time someone creates an account, an existing `data/boards` tree and
+`data/library.excalidrawlib` move into a project named Boards owned by that
+account. Old `/b/Work/Architecture` bookmarks for that project still open.
 
 ## Saving
 
@@ -65,30 +70,63 @@ client cannot wipe a board.
 ### History
 
 Before a board is overwritten, the previous version is copied to
-`data/history/<board>/<time>.excalidraw`, at most once every 10 minutes, keeping
-the newest 50 per board. To go back, copy one of them over the board file.
+`data/projects/<project>/history/<board>/<time>.excalidraw`, at most once every
+10 minutes, keeping the newest 50 per board. To go back, copy one of them over
+the board file.
 
 ### Trash
 
-Deleting a board or folder moves it to `data/trash/`, prefixed with the time it
-was deleted. To restore it, move it back into `data/boards/`. Nothing empties the
-trash for you.
+Deleting a board or folder moves it to that project's `trash/`, prefixed with
+the time it was deleted. To restore it, move it back into the project's
+`boards/`. Nothing empties the trash for you. Deleting a project moves its
+whole directory to `data/trash/projects/`.
 
 ## The library
 
-Excalidraw's shape library (the **Library** button) is kept on the server in
-`data/library.excalidrawlib`, so it is the same in every browser. Add items by
-selecting shapes and choosing **Add to library**, or install packs from
+Excalidraw's shape library (the **Library** button) is kept on the server for
+your account, so it is the same in every browser you sign in to. It is not
+shared with other accounts. Add items by selecting shapes and choosing **Add to
+library**, or install packs from
 [libraries.excalidraw.com](https://libraries.excalidraw.com) with **Browse
 libraries**. Popular ones for diagrams: *AWS Architecture Icons*, *System Design
-Components*, *Software Architecture*, *Network topology icons*.
+Components*, *Software Architecture*, *Network topology icons*. Placing an icon
+copies it onto the board.
 
 Agents can place library items by name too; see [MCP](mcp.md#library-icons).
 
+## Accounts, projects and sharing
+
+A project belongs to one account and holds the folders and boards. The sidebar,
+search, trash and history show only projects and boards you can open.
+
+The project owner can add an account (by email) or a group as an **editor** or a
+**viewer**. Viewers can open every board and cannot change them. Editors can
+draw, create, rename, move and delete boards inside the project. They cannot
+change who has access. Moving a board into a different project, and the view
+link, stay with the owner.
+
+A group has one owner, who counts as a member. Membership alone opens nothing.
+When the group is added to a project, every member gets that role. Removing a
+member drops the access that came only from the group, including in an open tab,
+on the next request.
+
+The owner can also grant a single board to an account or a group, as a viewer or
+an editor, without opening the rest of the project.
+
+**Account → Agent token** creates the bearer token an MCP client sends. It can
+do whatever you can do.
+
+## A public view link
+
+On a board, the owner can create a view link. Anyone with it opens that board
+with no account. The link is view only: no editing, no other boards, no sidebar,
+no trash, no history and no library. Live updates for that board still arrive.
+Turning the link off makes the old URL stop working. A new link is a new URL.
+
 ## What is not here
 
-- **Accounts and sharing.** Everyone who can reach the server sees every board.
 - **Live cursors** of other people, as on excalidraw.com. Changes still sync
-  between tabs.
+  between people who can edit the board.
+- **Editing from a public link.** A view link never becomes a login.
 - **"Open" from the main menu.** It would mix the file into the current board, so
-  it is removed; copy the file into `data/boards/` instead.
+  it is removed; copy the file into the project's `boards/` directory instead.

@@ -1,13 +1,15 @@
 // The flat {folders, boards} list from the API as a nested, sorted tree.
-import { type Tree, nameOf, parentOf } from "./api";
+import { nameOf, parentOf } from "./api";
 
 export type BoardNode = { id: string; name: string; updated: number };
 export type FolderNode = { id: string; name: string; folders: FolderNode[]; boards: BoardNode[]; count: number };
 
+type TreeInput = { folders: string[]; boards: { id: string; updated: number }[] };
+
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
 const byName = (a: { name: string }, b: { name: string }) => collator.compare(a.name, b.name);
 
-export function buildTree(tree: Tree): FolderNode {
+export function buildTree(tree: TreeInput): FolderNode {
   const root: FolderNode = { id: "", name: "", folders: [], boards: [], count: 0 };
   const folders = new Map<string, FolderNode>([["", root]]);
   const folder = (id: string): FolderNode => {
