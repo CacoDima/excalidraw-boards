@@ -23,6 +23,7 @@ browser ── Vite + React app (src/)
    ▼
 Node server (server/)
    directory.ts  accounts, sessions, groups, who can open what
+   oidc.ts       OpenID Connect login when OIDC_ISSUER is set
    store.ts      files on disk, one write queue, history, events
    scene.ts      the .excalidraw format and the per-element merge
    edit.ts       what the MCP tools do to a board

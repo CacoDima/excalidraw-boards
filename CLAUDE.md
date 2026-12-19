@@ -13,6 +13,7 @@ bump. Do not vendor or patch the package.
   open board (`key={session.key}`), with the Boards sidebar (`BoardsPanel.tsx`).
   `session.ts` is all sync logic for one open board.
 - `server/` — Express. `directory.ts` (accounts, sessions, groups, project access),
+  `oidc.ts` (OpenID Connect login when `OIDC_ISSUER` is set),
   `store.ts` (files, one write queue, events, history), `scene.ts`
   (file format, merge), `edit.ts` (what MCP tools do to a scene), `library.ts`
   (placing library icons for agents), `mcp.ts` (tool definitions), `guide.ts`

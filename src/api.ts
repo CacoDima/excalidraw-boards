@@ -16,7 +16,7 @@ export type ProjectTree = {
 
 export type Forest = { projects: ProjectTree[] };
 
-export type Me = { id: string; email: string; serverOwner: boolean; legacyProjectId: string | null };
+export type Me = { id: string; email: string; serverOwner: boolean; legacyProjectId: string | null; oidc?: boolean };
 
 export type ShareRole = "editor" | "viewer";
 export type Share = { kind: "account" | "group"; id: string; label: string; role: ShareRole };
@@ -81,7 +81,7 @@ const q = (id: string) => encodeURIComponent(id);
 type SceneBody = { elements: readonly ExcalidrawElement[]; appState: Partial<AppState>; files: Record<string, BinaryFileData> };
 
 export const api = {
-  setup: () => call<{ needsOwner: boolean }>("GET", "/api/setup"),
+  setup: () => call<{ needsOwner: boolean; oidc: boolean }>("GET", "/api/setup"),
   me: () => call<Me>("GET", "/api/me"),
   signup: (email: string, password: string) => call<{ id: string; email: string; serverOwner: boolean }>("POST", "/api/signup", { email, password }),
   login: (email: string, password: string) => call<{ id: string; email: string; serverOwner: boolean }>("POST", "/api/login", { email, password }),

@@ -41,9 +41,9 @@ export function Dialogs({
         }}
       >
         {page.kind === "account" && <AccountPage me={me} onLogout={onLogout} onPage={onPage} />}
-        {page.kind === "groups" && <GroupsPage onBack={() => onPage({ kind: "account" })} />}
+        {page.kind === "groups" && <GroupsPage oidc={!!me.oidc} onBack={() => onPage({ kind: "account" })} />}
         {page.kind === "tokens" && <TokensPage onBack={() => onPage({ kind: "account" })} />}
-        {page.kind === "share" && <SharePage page={page} onClose={onClose} />}
+        {page.kind === "share" && <SharePage oidc={!!me.oidc} page={page} onClose={onClose} />}
         {page.kind === "link" && <LinkPage page={page} onClose={onClose} />}
       </div>
     </div>
@@ -65,7 +65,7 @@ function AccountPage({ me, onLogout, onPage }: { me: Me; onLogout(): void; onPag
   );
 }
 
-function GroupsPage({ onBack }: { onBack(): void }) {
+function GroupsPage({ oidc, onBack }: { oidc: boolean; onBack(): void }) {
   const [groups, setGroups] = useState<GroupInfo[] | null>(null);
   const [name, setName] = useState("");
   const [error, setError] = useState("");
@@ -116,7 +116,7 @@ function GroupsPage({ onBack }: { onBack(): void }) {
                     </li>
                   ))}
                 </ul>
-                <AddMember groupId={group.id} onDone={reload} onError={setError} />
+                <AddMember oidc={oidc} groupId={group.id} onDone={reload} onError={setError} />
                 <button
                   type="button"
                   className="danger"
@@ -139,8 +139,9 @@ function GroupsPage({ onBack }: { onBack(): void }) {
   );
 }
 
-function AddMember({ groupId, onDone, onError }: { groupId: string; onDone(): void; onError(message: string): void }) {
+function AddMember({ oidc, groupId, onDone, onError }: { oidc: boolean; groupId: string; onDone(): void; onError(message: string): void }) {
   const [email, setEmail] = useState("");
+  const label = oidc ? "Member username" : "Member email";
   return (
     <form
       className="modal-row"
@@ -152,7 +153,7 @@ function AddMember({ groupId, onDone, onError }: { groupId: string; onDone(): vo
         }).catch((err) => onError(err.message));
       }}
     >
-      <input value={email} type="email" placeholder="Member email" aria-label="Member email" onChange={(e) => setEmail(e.target.value)} />
+      <input value={email} type={oidc ? "text" : "email"} placeholder={label} aria-label={label} onChange={(e) => setEmail(e.target.value)} />
       <button type="submit" disabled={!email.trim()}>Add</button>
     </form>
   );
@@ -212,7 +213,7 @@ function TokensPage({ onBack }: { onBack(): void }) {
   );
 }
 
-function SharePage({ page, onClose }: { page: Extract<Page, { kind: "share" }>; onClose(): void }) {
+function SharePage({ oidc, page, onClose }: { oidc: boolean; page: Extract<Page, { kind: "share" }>; onClose(): void }) {
   const [access, setAccess] = useState<AccessList | null>(null);
   const [groups, setGroups] = useState<GroupInfo[]>([]);
   const [who, setWho] = useState("account");
@@ -272,7 +273,14 @@ function SharePage({ page, onClose }: { page: Extract<Page, { kind: "share" }>; 
           ))}
         </select>
         {who === "account" && (
-          <input type="email" required placeholder="Email" aria-label="Email" value={email} onChange={(e) => setEmail(e.target.value)} />
+          <input
+            type={oidc ? "text" : "email"}
+            required
+            placeholder={oidc ? "Username" : "Email"}
+            aria-label={oidc ? "Username" : "Email"}
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+          />
         )}
         <select value={role} aria-label="Role" onChange={(e) => setRole(e.target.value as ShareRole)}>
           <option value="viewer">Viewer</option>

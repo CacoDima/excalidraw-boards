@@ -131,8 +131,21 @@ function Workspace() {
 
   useEffect(() => {
     api.me().then(setMe, (err) => {
-      if (err instanceof ApiError && err.status === 401) setMe(null);
-      else setBootError(err instanceof Error ? err.message : String(err));
+      if (!(err instanceof ApiError && err.status === 401)) {
+        setBootError(err instanceof Error ? err.message : String(err));
+        return;
+      }
+      api.setup().then(
+        (setup) => {
+          if (setup.oidc) {
+            const rd = `${location.pathname}${location.search}`;
+            location.assign(`/api/oidc/start?rd=${encodeURIComponent(rd)}`);
+            return;
+          }
+          setMe(null);
+        },
+        (setupErr) => setBootError(setupErr instanceof Error ? setupErr.message : String(setupErr)),
+      );
     });
   }, []);
 

@@ -31,18 +31,30 @@ Sign-in is required for the app, the API, live updates and MCP. The first
 account is the server owner. An account sees its own projects and what was
 shared with it. A view link opens one board and nothing else, with no account.
 
-Signup stays open: anyone who can reach the port can create an account. They
-cannot see your boards unless you share them, but they do get an account of
-their own. That is fine on `localhost` or a private network. On any other
-network, do one of these:
+By default signup stays open: anyone who can reach the port can create an
+account with an email and a password. They cannot see your boards unless you
+share them, but they do get an account of their own. That is fine on
+`localhost` or a private network. On any other network, do one of these:
 
 - Keep it on localhost. The Compose file publishes the port on `127.0.0.1` only;
   change it to `"3779:3779"` only on a network you trust.
 - Put it on a private network such as [Tailscale](https://tailscale.com) or
   WireGuard, and do not expose it to the internet.
-- If it must be public, putting a second gate in front (oauth2-proxy, Authelia,
-  Cloudflare Access) still works. MCP clients then need to pass that gate as
-  well as the account token.
+- Turn on OpenID Connect (below). Password signup and login then close, and
+  the identity provider is the only way in. MCP still uses an account token.
+
+## OpenID Connect
+
+Set `OIDC_ISSUER`, `OIDC_CLIENT_ID` and either `OIDC_CLIENT_SECRET` or
+`OIDC_CLIENT_SECRET_FILE`. The issuer is the OpenID Provider URL, for Kanidm
+`https://idm.example.com/oauth2/openid/<client-id>`. Register the redirect
+URI `{PUBLIC_URL}/api/oidc/callback`. The server uses authorization code with
+PKCE, checks the ID token against the issuer JWKS, and stores the
+`preferred_username` as the account name. Share a project by that username;
+the other person has to open the app once first.
+
+A browser with no session is sent to `/api/oidc/start`. `/mcp`, `/healthz`
+and public view links stay open without a browser login.
 
 The server only answers requests addressed to `localhost`, the host of
 `PUBLIC_URL`, or a name in `ALLOWED_HOSTS`, and refuses others with 403. That
@@ -97,6 +109,10 @@ Caddy passes the original `Host` header, so that name must be the host of
 | `DATA_DIR` | `./data` (`/data` in the image) | Accounts, projects, boards, trash, history and libraries |
 | `PUBLIC_URL` | `http://localhost:$PORT` | The URL you open the app at. Used for board links in MCP results, and its host name is allowed (below) |
 | `ALLOWED_HOSTS` | none | More host names the server answers to, comma-separated (`board.lan,192.168.1.5`); `*` turns the check off |
+| `OIDC_ISSUER` | none | OpenID Provider URL. When set, password signup and login close |
+| `OIDC_CLIENT_ID` | none | OAuth client id |
+| `OIDC_CLIENT_SECRET` | none | Confidential client secret. Prefer the file form below |
+| `OIDC_CLIENT_SECRET_FILE` | none | Path to a file that holds the client secret |
 
 ## Backups
 

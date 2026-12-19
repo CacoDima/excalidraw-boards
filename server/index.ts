@@ -9,6 +9,7 @@ import express, { type Express, type NextFunction, type Request, type Response }
 import { createConverter } from "./convert.ts";
 import { type Account, type SubjectKind, Directory } from "./directory.ts";
 import { HttpError } from "./errors.ts";
+import { OidcClient, oidcFromEnv, safeReturnTo, type OidcConfig } from "./oidc.ts";
 import { createMcpServer } from "./mcp.ts";
 import { discard, relocate } from "./mutate.ts";
 import { assertUuid, cleanFolder, cleanId, joinId, nameOf, parentOf } from "./paths.ts";
@@ -17,7 +18,9 @@ import { type Kind, Store, type StoreEvent } from "./store.ts";
 
 const PORT = Number(process.env.PORT ?? 3779);
 const COOKIE = "session";
+const OIDC_COOKIE = "oidc";
 const COOKIE_MAX_AGE = 30 * 24 * 60 * 60;
+const OIDC_COOKIE_MAX_AGE = 10 * 60;
 const FAILURE_WINDOW_MS = 15 * 60 * 1000;
 const FAILURE_LIMIT = 20;
 
@@ -30,9 +33,11 @@ type Sub = {
   close: () => void;
 };
 
-export async function createApp(options?: { dataDir?: string; publicUrl?: string }): Promise<Express> {
+export async function createApp(options?: { dataDir?: string; publicUrl?: string; oidc?: OidcConfig | null }): Promise<Express> {
   const dataDir = path.resolve(options?.dataDir ?? process.env.DATA_DIR ?? "data");
   const publicUrl = (options?.publicUrl ?? process.env.PUBLIC_URL ?? `http://localhost:${PORT}`).replace(/\/+$/, "");
+  const oidcConfig = options && "oidc" in options ? options.oidc ?? null : oidcFromEnv(publicUrl);
+  const oidc = oidcConfig ? new OidcClient(oidcConfig) : null;
   const clientDir = path.join(import.meta.dirname, "..", "client");
   // Host names this server answers to. Still in front of login: a page on another
   // site must not be able to point its own domain at this machine.
@@ -42,7 +47,7 @@ export async function createApp(options?: { dataDir?: string; publicUrl?: string
       .filter(Boolean),
   );
 
-  const directory = new Directory(dataDir);
+  const directory = new Directory(dataDir, !!oidc);
   await directory.init();
   const store = new Store(dataDir, publicUrl);
   await store.init();
@@ -140,14 +145,18 @@ export async function createApp(options?: { dataDir?: string; publicUrl?: string
   };
 
   const secureCookie = publicUrl.startsWith("https://");
+  const cookieFlags = `HttpOnly; SameSite=Lax; Path=/${secureCookie ? "; Secure" : ""}`;
   const setSession = (res: Response, secret: string) => {
-    res.setHeader(
-      "Set-Cookie",
-      `${COOKIE}=${encodeURIComponent(secret)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${COOKIE_MAX_AGE}${secureCookie ? "; Secure" : ""}`,
-    );
+    res.append("Set-Cookie", `${COOKIE}=${encodeURIComponent(secret)}; ${cookieFlags}; Max-Age=${COOKIE_MAX_AGE}`);
   };
   const clearSession = (res: Response) => {
-    res.setHeader("Set-Cookie", `${COOKIE}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0${secureCookie ? "; Secure" : ""}`);
+    res.append("Set-Cookie", `${COOKIE}=; ${cookieFlags}; Max-Age=0`);
+  };
+  const setOidcCookie = (res: Response, value: string) => {
+    res.append("Set-Cookie", `${OIDC_COOKIE}=${encodeURIComponent(value)}; ${cookieFlags}; Max-Age=${OIDC_COOKIE_MAX_AGE}`);
+  };
+  const clearOidcCookie = (res: Response) => {
+    res.append("Set-Cookie", `${OIDC_COOKIE}=; ${cookieFlags}; Max-Age=0`);
   };
 
   // A missing project and a project you cannot see are the same answer, so a guess does not confirm it exists.
@@ -224,21 +233,31 @@ export async function createApp(options?: { dataDir?: string; publicUrl?: string
   const api = express.Router();
   api.use(express.json({ limit: "64mb" }));
   api.use((req, res, next) => {
-    if (req.path === "/setup" || req.path === "/login" || req.path === "/signup" || req.path.startsWith("/public/")) return next();
+    if (
+      req.path === "/setup" ||
+      req.path === "/login" ||
+      req.path === "/signup" ||
+      req.path === "/oidc/start" ||
+      req.path === "/oidc/callback" ||
+      req.path.startsWith("/public/")
+    ) {
+      return next();
+    }
     const account = directory.accountForSession(readCookie(req, COOKIE) ?? "");
     if (!account) {
-      res.status(401).json({ error: "sign in", needsOwner: directory.needsOwner() });
+      res.status(401).json({ error: "sign in", needsOwner: directory.needsOwner(), oidc: directory.usesOidc() });
       return;
     }
     res.locals.account = account;
     next();
   });
 
-  api.get("/setup", (_req, res) => res.json({ needsOwner: directory.needsOwner() }));
+  api.get("/setup", (_req, res) => res.json({ needsOwner: directory.needsOwner(), oidc: directory.usesOidc() }));
 
   api.post(
     "/signup",
     route(async (req, res) => {
+      if (oidc) throw new HttpError(404, "no such API");
       const { account, secret, projectId } = await directory.signup(req.body?.email, req.body?.password);
       await store.ensure(projectId);
       if ((await store.tree(projectId)).boards.length === 0) await store.create(projectId, "Untitled", "signup");
@@ -250,6 +269,7 @@ export async function createApp(options?: { dataDir?: string; publicUrl?: string
   api.post(
     "/login",
     route(async (req, res) => {
+      if (oidc) throw new HttpError(404, "no such API");
       const ip = req.ip ?? "";
       if (tooMany(ip)) throw new HttpError(429, "too many sign-in attempts, try again later");
       try {
@@ -260,6 +280,40 @@ export async function createApp(options?: { dataDir?: string; publicUrl?: string
         if (err instanceof HttpError && err.status === 401) noteFailure(ip);
         throw err;
       }
+    }),
+  );
+
+  api.get(
+    "/oidc/start",
+    route(async (req, res) => {
+      if (!oidc) throw new HttpError(404, "no such API");
+      const started = await oidc.start(req.query.rd);
+      setOidcCookie(res, JSON.stringify({ state: started.state, nonce: started.nonce, verifier: started.verifier, returnTo: started.returnTo }));
+      res.redirect(started.url);
+    }),
+  );
+
+  api.get(
+    "/oidc/callback",
+    route(async (req, res) => {
+      if (!oidc) throw new HttpError(404, "no such API");
+      const raw = readCookie(req, OIDC_COOKIE);
+      clearOidcCookie(res);
+      let pending: { state: string; nonce: string; verifier: string; returnTo: string } | null = null;
+      try {
+        pending = raw ? (JSON.parse(raw) as { state: string; nonce: string; verifier: string; returnTo: string }) : null;
+      } catch {
+        pending = null;
+      }
+      if (!pending?.state || !pending.nonce || !pending.verifier) throw new HttpError(400, "sign-in expired, try again");
+      const identity = await oidc.finish({ code: req.query.code, state: req.query.state }, pending);
+      const { secret, projectId, created } = await directory.loginOidc(identity.sub, identity.username);
+      if (created && projectId) {
+        await store.ensure(projectId);
+        if ((await store.tree(projectId)).boards.length === 0) await store.create(projectId, "Untitled", "oidc");
+      }
+      setSession(res, secret);
+      res.redirect(safeReturnTo(pending.returnTo));
     }),
   );
 
@@ -275,7 +329,7 @@ export async function createApp(options?: { dataDir?: string; publicUrl?: string
 
   api.get("/me", (req, res) => {
     const account = accountOf(res);
-    res.json({ ...account, legacyProjectId: directory.legacyProjectId(account.id) });
+    res.json({ ...account, legacyProjectId: directory.legacyProjectId(account.id), oidc: directory.usesOidc() });
   });
 
   api.get("/tree", route(async (_req, res) => res.json(await forest(accountOf(res).id))));

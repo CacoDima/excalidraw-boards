@@ -27,7 +27,7 @@ export type GroupView = {
 export type TokenView = { id: string; name: string; prefix: string; createdAt: number };
 export type VisibleProject = { id: string; name: string; role: Role | null };
 
-type AccountRow = Account & { passwordHash: string; createdAt: number };
+type AccountRow = Account & { passwordHash: string; createdAt: number; oidcSub?: string };
 type SessionRow = { hash: string; accountId: string; expiresAt: number };
 type TokenRow = { id: string; accountId: string; name: string; hash: string; prefix: string; createdAt: number };
 type GroupRow = { id: string; name: string; ownerId: string; memberIds: string[]; createdAt: number };
@@ -91,6 +91,16 @@ export function cleanEmail(input: unknown): string {
   return email;
 }
 
+/** Kanidm short username, stored in the same field password accounts use for email. */
+export function cleanUsername(input: unknown): string {
+  if (typeof input !== "string") throw new HttpError(400, "username must be a string");
+  const username = input.trim().toLowerCase();
+  if (!username || username.length > 200 || /[\s\\/:*?"<>|\u0000-\u001f\u007f]/.test(username)) {
+    throw new HttpError(400, "enter a valid username");
+  }
+  return username;
+}
+
 export function cleanPassword(input: unknown): string {
   if (typeof input !== "string" || input.length < 8 || input.length > 200) {
     throw new HttpError(400, "password must be 8 to 200 characters");
@@ -133,7 +143,10 @@ export class Directory {
   private dummyHash: Promise<string> | null = null;
   private readonly file: string;
 
-  constructor(private readonly dataDir: string) {
+  constructor(
+    private readonly dataDir: string,
+    private readonly oidc = false,
+  ) {
     this.file = path.join(dataDir, "directory.json");
   }
 
@@ -157,7 +170,16 @@ export class Directory {
   }
 
   needsOwner() {
+    if (this.oidc) return !this.data.accounts.some((a) => a.oidcSub);
     return this.data.accounts.length === 0;
+  }
+
+  usesOidc() {
+    return this.oidc;
+  }
+
+  private cleanSubject(input: unknown): string {
+    return this.oidc ? cleanUsername(input) : cleanEmail(input);
   }
 
   /** The project that received pre-account boards, when this account can still see it. */
@@ -337,8 +359,8 @@ export class Directory {
 
   private resolveSubject(subject: { kind: "account"; email: string } | { kind: "group"; groupId: string }): { kind: SubjectKind; id: string } {
     if (subject.kind === "account") {
-      const email = cleanEmail(subject.email);
-      const account = this.data.accounts.find((a) => a.email === email);
+      const email = this.cleanSubject(subject.email);
+      const account = this.data.accounts.find((a) => a.email === email && (!this.oidc || a.oidcSub));
       if (!account) throw new HttpError(404, `no account ${email}`);
       return { kind: "account", id: account.id };
     }
@@ -372,7 +394,9 @@ export class Directory {
     }
     if (!row || row.expiresAt <= now) return null;
     const account = this.accountRow(row.accountId);
-    return account ? publicAccount(account) : null;
+    if (!account) return null;
+    if (this.oidc && !account.oidcSub) return null;
+    return publicAccount(account);
   }
 
   accountForToken(token: string): Account | null {
@@ -384,7 +408,9 @@ export class Directory {
     }
     if (!row) return null;
     const account = this.accountRow(row.accountId);
-    return account ? publicAccount(account) : null;
+    if (!account) return null;
+    if (this.oidc && !account.oidcSub) return null;
+    return publicAccount(account);
   }
 
   /** True when this bearer is a view link, so MCP can reject it specifically. */
@@ -401,6 +427,7 @@ export class Directory {
   }
 
   async signup(emailRaw: unknown, passwordRaw: unknown) {
+    if (this.oidc) throw new HttpError(404, "no such API");
     const email = cleanEmail(emailRaw);
     const passwordHash = await hashPassword(cleanPassword(passwordRaw));
     return this.serial(async () => {
@@ -434,6 +461,7 @@ export class Directory {
   }
 
   async login(emailRaw: unknown, passwordRaw: unknown) {
+    if (this.oidc) throw new HttpError(404, "no such API");
     const email = cleanEmail(emailRaw);
     const password = cleanPassword(passwordRaw);
     const row = this.data.accounts.find((a) => a.email === email);
@@ -456,6 +484,63 @@ export class Directory {
       if (next.length === this.data.sessions.length) return;
       this.data.sessions = next;
       await this.persist();
+    });
+  }
+
+  /** First Kanidm login creates the account. Later logins refresh the username. */
+  async loginOidc(subRaw: unknown, usernameRaw: unknown) {
+    if (!this.oidc) throw new HttpError(404, "no such API");
+    if (typeof subRaw !== "string" || !subRaw.trim() || subRaw.length > 200) throw new HttpError(401, "the identity provider did not name this account");
+    const sub = subRaw.trim();
+    const username = cleanUsername(usernameRaw);
+    return this.serial(async () => {
+      let row = this.data.accounts.find((a) => a.oidcSub === sub) ?? null;
+      if (row) {
+        if (row.email !== username) {
+          if (this.data.accounts.some((a) => a.email === username && a.id !== row!.id)) {
+            throw new HttpError(409, "an account with that username already exists");
+          }
+          row.email = username;
+        }
+      } else {
+        if (this.data.accounts.some((a) => a.email === username && a.oidcSub)) {
+          throw new HttpError(409, "an account with that username already exists");
+        }
+        const first = !this.data.accounts.some((a) => a.oidcSub);
+        if (first) for (const account of this.data.accounts) account.serverOwner = false;
+        const account: AccountRow = {
+          id: randomUUID(),
+          email: username,
+          passwordHash: "",
+          serverOwner: first,
+          createdAt: Date.now(),
+          oidcSub: sub,
+        };
+        const projectId = randomUUID();
+        const migrated = first ? await this.adoptLegacy(account.id, projectId) : false;
+        this.data.accounts.push(account);
+        this.data.projects.push({
+          id: projectId,
+          name: migrated ? "Boards" : "Personal",
+          ownerId: account.id,
+          shares: [],
+          boardShares: [],
+          links: [],
+          createdAt: Date.now(),
+        });
+        if (migrated) this.data.legacyProjectId = projectId;
+        row = account;
+        const secret = newSecret();
+        this.pruneSessions();
+        this.data.sessions.push({ hash: secretHash(secret), accountId: account.id, expiresAt: Date.now() + SESSION_MS });
+        await this.persist();
+        return { account: publicAccount(account), secret, projectId, created: true };
+      }
+      const secret = newSecret();
+      this.pruneSessions();
+      this.data.sessions.push({ hash: secretHash(secret), accountId: row.id, expiresAt: Date.now() + SESSION_MS });
+      await this.persist();
+      return { account: publicAccount(row), secret, projectId: null as string | null, created: false };
     });
   }
 
@@ -709,10 +794,10 @@ export class Directory {
   }
 
   addMember(actorId: string, groupId: string, emailRaw: unknown) {
-    const email = cleanEmail(emailRaw);
+    const email = this.cleanSubject(emailRaw);
     return this.serial(async () => {
       const group = this.requireGroupOwner(actorId, groupId);
-      const account = this.data.accounts.find((a) => a.email === email);
+      const account = this.data.accounts.find((a) => a.email === email && (!this.oidc || a.oidcSub));
       if (!account) throw new HttpError(404, `no account ${email}`);
       if (account.id === group.ownerId) throw new HttpError(400, "the owner is already in the group");
       if (group.memberIds.includes(account.id)) throw new HttpError(409, "that account is already a member");

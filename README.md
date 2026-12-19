@@ -27,7 +27,7 @@ docker compose up -d
 The first start builds the image, which takes a minute or two. Then open **http://localhost:3779** and start drawing. Boards are saved in `./data/boards`.
 
 > [!NOTE]
-> Sign-in is required. The first account is the server owner. You see your own projects and anything shared with you; a view link opens one board with no account. Anyone who can reach the port can create an account, so keep it on your machine or a private network unless that is what you want. See [self-hosting](docs/self-hosting.md).
+> Sign-in is required. The first account is the server owner. You see your own projects and anything shared with you; a view link opens one board with no account. By default anyone who can reach the port can create an account, so keep it on your machine or a private network unless that is what you want. Set `OIDC_ISSUER` to sign in through an OpenID Provider instead; password signup then closes. See [self-hosting](docs/self-hosting.md).
 
 <details>
 <summary>Without Docker</summary>

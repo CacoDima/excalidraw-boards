@@ -99,7 +99,8 @@ Agents can place library items by name too; see [MCP](mcp.md#library-icons).
 A project belongs to one account and holds the folders and boards. The sidebar,
 search, trash and history show only projects and boards you can open.
 
-The project owner can add an account (by email) or a group as an **editor** or a
+The project owner can add an account (by email, or by username when OpenID
+Connect is on) or a group as an **editor** or a
 **viewer**. Viewers can open every board and cannot change them. Editors can
 draw, create, rename, move and delete boards inside the project. They cannot
 change who has access. Moving a board into a different project, and the view
